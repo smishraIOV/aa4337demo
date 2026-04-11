@@ -1,0 +1,9 @@
+# Chain spec for [Rundler](https://github.com/alchemyplatform/rundler) against local Anvil (chain id 31337).
+# EntryPoint v0.8 address stays the default from `base = "ethereum"` (0x4337084d9e255ff0702461cf8895ce9e3b5ff108).
+
+base = "ethereum"
+
+name = "AA4337 Anvil"
+id = 31337
+
+bundle_max_send_interval_millis = 250
