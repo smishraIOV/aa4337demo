@@ -6,18 +6,18 @@ import {EntryPoint} from "account-abstraction/core/EntryPoint.sol";
 import {SimpleAccountFactory} from "account-abstraction/accounts/SimpleAccountFactory.sol";
 import {SimpleAccount} from "account-abstraction/accounts/SimpleAccount.sol";
 import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
-import {TestPaymasterAcceptAll} from "account-abstraction/test/TestPaymasterAcceptAll.sol";
+import {TokenCompensatingPaymaster} from "../src/mocks/TokenCompensatingPaymaster.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {MockERC20} from "../src/mocks/MockERC20.sol";
 import {MockSwap} from "../src/mocks/MockSwap.sol";
 
-/// @dev End-to-end ERC-4337 v0.8: EntryPoint + SimpleAccount + sponsoring paymaster + executeBatch(approve, swap).
+/// @dev End-to-end ERC-4337 v0.8: EntryPoint + SimpleAccount + paymaster (ETH deposit + ERC-20 compensation in postOp) + executeBatch.
 contract AAV08FlowTest is Test {
     EntryPoint internal entryPoint;
     SimpleAccountFactory internal factory;
-    TestPaymasterAcceptAll internal paymaster;
+    TokenCompensatingPaymaster internal paymaster;
     MockERC20 internal token;
     MockSwap internal swap;
     SimpleAccount internal account;
@@ -28,9 +28,9 @@ contract AAV08FlowTest is Test {
         owner = vm.addr(ownerKey);
         entryPoint = new EntryPoint();
         factory = new SimpleAccountFactory(IEntryPoint(address(entryPoint)));
-        paymaster = new TestPaymasterAcceptAll(IEntryPoint(address(entryPoint)));
         token = new MockERC20();
         swap = new MockSwap(IERC20(address(token)));
+        paymaster = new TokenCompensatingPaymaster(IEntryPoint(address(entryPoint)), IERC20(address(token)), 1e18);
 
         vm.prank(address(entryPoint.senderCreator()));
         factory.createAccount(owner, 0);
@@ -60,18 +60,26 @@ contract AAV08FlowTest is Test {
     }
 
     function test_handleOps_executeBatch_approveAndSwap_withPaymaster() public {
-        BaseAccount.Call[] memory calls = new BaseAccount.Call[](2);
+        BaseAccount.Call[] memory calls = new BaseAccount.Call[](3);
         calls[0] = BaseAccount.Call({
+            target: address(token),
+            value: 0,
+            data: abi.encodeWithSelector(IERC20.approve.selector, address(paymaster), type(uint256).max)
+        });
+        calls[1] = BaseAccount.Call({
             target: address(token),
             value: 0,
             data: abi.encodeWithSelector(IERC20.approve.selector, address(swap), uint256(1 ether))
         });
-        calls[1] = BaseAccount.Call({
+        calls[2] = BaseAccount.Call({
             target: address(swap),
             value: 0,
             data: abi.encodeWithSelector(MockSwap.swapExactIn.selector, uint256(1 ether))
         });
         bytes memory callData = abi.encodeCall(BaseAccount.executeBatch, (calls));
+
+        uint256 pmTokBefore = token.balanceOf(address(paymaster));
+        uint256 acctTokBefore = token.balanceOf(address(account));
 
         uint256 nonce = entryPoint.getNonce(address(account), 0);
         PackedUserOperation memory userOp = PackedUserOperation({
@@ -102,6 +110,13 @@ contract AAV08FlowTest is Test {
         assertGt(balAfter, balBefore, "beneficiary should receive gas refund");
         // Allowance is 0 after the batch: approve(1 ether) then swap used transferFrom for that amount.
         assertEq(token.allowance(address(account), address(swap)), 0, "allowance consumed by swap");
-        assertEq(token.balanceOf(address(account)), 100 ether, "1:1 swap mint nets balance");
+        // MockSwap is 1:1; paymaster pulls MTK in postOp for gas compensation.
+        assertGt(token.balanceOf(address(paymaster)), pmTokBefore, "paymaster should receive token compensation");
+        assertLt(token.balanceOf(address(account)), acctTokBefore, "account should pay tokens to paymaster");
+        assertEq(
+            acctTokBefore - token.balanceOf(address(account)),
+            token.balanceOf(address(paymaster)) - pmTokBefore,
+            "token delta account == token delta paymaster"
+        );
     }
 }

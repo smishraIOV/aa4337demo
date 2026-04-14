@@ -7,6 +7,8 @@ evm_version = "cancun"
 optimizer = true
 optimizer_runs = 1_000_000
 via_ir = true
+# DeployAnvilDemo.s.sol writes demo contract addresses for the Rundler client (path must exist; `cache/` is always present after a build).
+fs_permissions = [{ access = "write", path = "./cache" }]
 
 remappings = [
     "account-abstraction/=lib/account-abstraction/contracts/",
