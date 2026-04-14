@@ -2,30 +2,48 @@
 
 **This repo’s local Foundry stack targets EntryPoint v0.8** at `0x4337084d9e255ff0702461cf8895ce9e3b5ff108` (see [account-abstraction v0.8.0](https://github.com/eth-infinitism/account-abstraction/releases/tag/v0.8.0) and [Etherscan](https://etherscan.io/address/0x4337084d9e255ff0702461cf8895ce9e3b5ff108)).
 
-On Rootstock, some documentation still references the older **v0.6** EntryPoint at `0x5FF137d4B0fdCD49DCA30C7cF57e578a026d2789`; your **explorer / wallet / bundler** config should match the EntryPoint version actually deployed on the chain you use.
-
-Some users are using smart wallet contracts to interact with ERC4337
-* https://rootstock.blockscout.com/address/0x7F6A294720076a877b4fc0B69C01Ba7d36aF77C8
-* with implementation based on EtherspotWallet: https://rootstock.blockscout.com/address/0xFB32cEf50cfB0A0F9F6D37A05828b2f56Efdfe20
-
-
-Aside: The testnet deployment of the core ERC4337 entrypoint contract failed for some reason (an OOG). There is now an EOA there and a contract cannot be deployed there in the future. So we cannot use testnet for testing and will need to rely on testing in other networks such as Anvil, Sepolia, etc.
-
-To get a good idea of how this works, lets try to set up a full erc4337 flow using a local environment such as anvil. We want to reproduce the full flow below.
 
 ## Local dev (Anvil + v0.8)
 
-| Step | Command / note |
-|------|----------------|
-| Unit / integration | `forge test -vv` — deploys a **fresh** `EntryPoint` at an arbitrary address (good for learning traces). Same logic as mainnet; not the fixed `0x4337…` address. |
-| Anvil (Cancun / EIP-1153) | `./scripts/run-anvil.sh` |
-| Canonical EntryPoint on Anvil | `./scripts/deploy-entrypoint-anvil.sh` — uses `yarn deploy --network dev` in `lib/account-abstraction` (deterministic address for tooling). |
-| Bundler | `./scripts/run-rundler.sh` — needs [Rundler](https://github.com/alchemyplatform/rundler) installed; uses [bundler/aa4337-anvil.toml](bundler/aa4337-anvil.toml) and `ENABLED_ENTRY_POINTS=v0.8`. |
+Integration test — test/AAV08Flow.t.sol: deploys EntryPoint, SimpleAccountFactory, TestPaymasterAcceptAll, creates a SimpleAccount via entryPoint.senderCreator() prank, builds a v0.8 PackedUserOperation with paymasterAndData, signs getUserOpHash, calls handleOps, and checks beneficiary + token state.
+
+```
+forge test -vv
+```
+
+Suggested order for a real bundler
+1. `./scripts/run-anvil.sh`
+2. `./scripts/deploy-entrypoint-anvil.sh` (needs Node + Yarn; first run installs deps in the submodule.)
+ — uses `yarn deploy --network dev` in `lib/account-abstraction` (deterministic address for tooling). 
+3. Bundler: Install rundler from alchemyplatform/rundler.
+`./scripts/run-rundler.sh` → then `eth_sendUserOperation` against the HTTP port Rundler binds.
+ — needs [Rundler](https://github.com/alchemyplatform/rundler) installed; uses [bundler/aa4337-anvil.toml](bundler/aa4337-anvil.toml) and `ENABLED_ENTRY_POINTS=v0.8`. |
 
 Reference `SimpleAccount` uses **`executeBatch(Call[])`** with `Call { target, value, data }` (same batching idea as separate `dest` / `value` / `func` arrays in the narrative below).
+- so far, we don’t have a client example (TypeScript/viem) that submits UserOps to Rundler (via the bundler's JSON RPC , `eth_sendUserOperation`, which the bundler will hold in a UserOps mempool, run simulations and then send a `handleOps` tx to the Entrypoint).
 
-## The flow
-Here’s the high-level chain for this transaction flow:
+However, this is the same flow used in the integration test - but one without a bundler. The test contract calls handleops on the entrypoint, without a json rpc eth_sendUserOperation.
+
+```@solidity
+    function test_handleOps_executeBatch_approveAndSwap_withPaymaster() public {
+        BaseAccount.Call[] memory calls = new BaseAccount.Call[](2);
+        calls[0] = BaseAccount.Call({
+            target: address(token),
+            value: 0,
+            data: abi.encodeWithSelector(IERC20.approve.selector, address(swap), uint256(1 ether))
+        });
+        calls[1] = BaseAccount.Call({
+            target: address(swap),
+            value: 0,
+            data: abi.encodeWithSelector(MockSwap.swapExactIn.selector, uint256(1 ether))
+        });
+        bytes memory callData = abi.encodeCall(BaseAccount.executeBatch, (calls));
+
+```
+
+
+## The high-level chain for transaction flow
+This is for the example from rootstock (shared on slack)
 
 1. A bundler sends `handleOps(...)` to the ERC-4337 EntryPoint.
 The top-level Ethereum transaction is not sent by the end user directly in the usual EOA way. Instead, a bundler submits the `UserOperation` to the EntryPoint.

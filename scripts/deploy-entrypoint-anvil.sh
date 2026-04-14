@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
+
+#turns on stricter shell behavior so the script fails fast,
+# e.g. one failed yarn/hardhat step stops the script and surfaces the error.
 set -euo pipefail
+
+
 # Deploy EntryPoint v0.8 (and optional factory) at canonical CREATE2 addresses on the RPC
 # listening on http://127.0.0.1:8545 (e.g. Anvil from scripts/run-anvil.sh).
 #
