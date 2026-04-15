@@ -13,12 +13,14 @@ import {
   createPublicClient,
   createWalletClient,
   encodeFunctionData,
+  getAddress,
   http,
   maxUint256,
   numberToHex,
-  pad,
   parseEther,
+  recoverAddress,
 } from "viem";
+import { getUserOperationHash } from "viem/account-abstraction";
 import { privateKeyToAccount } from "viem/accounts";
 import { defineChain } from "viem";
 
@@ -26,6 +28,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const NODE_HTTP = process.env.NODE_HTTP ?? "http://127.0.0.1:8545";
 const BUNDLER_RPC = process.env.BUNDLER_RPC ?? "http://127.0.0.1:3000";
+/** Must match `ENABLED_ENTRY_POINTS` / Anvil deploy (aa4337 uses EP v0.8). */
+const ENTRY_POINT_VERSION = "0.8";
 const ENTRY_POINT =
   (process.env.ENTRY_POINT ?? "0x4337084D9E255Ff0702461CF8895CE9E3b5Ff108");
 const SIMPLE_ACCOUNT_FACTORY =
@@ -55,26 +59,75 @@ const deployer = createWalletClient({
   account: privateKeyToAccount(DEPLOYER_PRIVATE_KEY),
 });
 
-function packUint128128(high, low) {
-  const h = BigInt(high);
-  const l = BigInt(low);
-  return pad(numberToHex((h << 128n) | l, { size: 32 }));
+function u256(x) {
+  return typeof x === "bigint" ? x : BigInt(x);
 }
 
-function paymasterStatic(pm, validationGas, postOpGas) {
-  return concat([
-    pm,
-    pad(numberToHex(validationGas, { size: 16 })),
-    pad(numberToHex(postOpGas, { size: 16 })),
-  ]);
+/**
+ * Hash for signing: same path as viem / EntryPoint v0.8 EIP-712 (`PackedUserOperation`), including
+ * `factory`/`factoryData` → `initCode` exactly as `toPackedUserOperation` + `getInitCode` do.
+ * Manual ABI tuples can disagree with Rundler's alloy packing and yield `-32507`.
+ */
+function userOpHashFromRpc(rpcUserOp) {
+  const entryPointAddress = getAddress(ENTRY_POINT);
+  const userOperation = {
+    sender: getAddress(rpcUserOp.sender),
+    nonce: u256(rpcUserOp.nonce),
+    callData: rpcUserOp.callData,
+    callGasLimit: u256(rpcUserOp.callGasLimit),
+    verificationGasLimit: u256(rpcUserOp.verificationGasLimit),
+    preVerificationGas: u256(rpcUserOp.preVerificationGas),
+    maxFeePerGas: u256(rpcUserOp.maxFeePerGas),
+    maxPriorityFeePerGas: u256(rpcUserOp.maxPriorityFeePerGas),
+    signature: rpcUserOp.signature ?? "0x",
+    ...(rpcUserOp.factory != null && rpcUserOp.factory !== ""
+      ? {
+          factory: getAddress(rpcUserOp.factory),
+          factoryData: rpcUserOp.factoryData ?? "0x",
+        }
+      : {}),
+    ...(rpcUserOp.paymaster != null && rpcUserOp.paymaster !== ""
+      ? {
+          paymaster: getAddress(rpcUserOp.paymaster),
+          paymasterData: rpcUserOp.paymasterData ?? "0x",
+          paymasterVerificationGasLimit: u256(rpcUserOp.paymasterVerificationGasLimit),
+          paymasterPostOpGasLimit: u256(rpcUserOp.paymasterPostOpGasLimit),
+        }
+      : {}),
+  };
+  return getUserOperationHash({
+    chainId: chain.id,
+    entryPointAddress,
+    entryPointVersion: ENTRY_POINT_VERSION,
+    userOperation,
+  });
+}
+
+function bundlerUnreachableHint(err) {
+  const cause = err?.cause;
+  if (cause?.code === "ECONNREFUSED") {
+    return (
+      `Cannot reach bundler at ${BUNDLER_RPC} (${cause.message}). ` +
+      `In another terminal, from the repo root, start Rundler: ./scripts/run-rundler.sh ` +
+      `then run this demo again (or set BUNDLER_RPC if your bundler listens elsewhere).`
+    );
+  }
+  return null;
 }
 
 async function bundlerRpc(method, params) {
-  const res = await fetch(BUNDLER_RPC, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-  });
+  let res;
+  try {
+    res = await fetch(BUNDLER_RPC, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+  } catch (err) {
+    const hint = bundlerUnreachableHint(err);
+    if (hint) throw new Error(`${method}: ${hint}`);
+    throw err;
+  }
   const j = await res.json();
   if (j.error) throw new Error(`${method}: ${JSON.stringify(j.error)}`);
   return j.result;
@@ -150,29 +203,6 @@ const entryPointAbi = [
       { name: "key", type: "uint192" },
     ],
     outputs: [{ type: "uint256" }],
-  },
-  {
-    name: "getUserOpHash",
-    type: "function",
-    stateMutability: "view",
-    inputs: [
-      {
-        name: "userOp",
-        type: "tuple",
-        components: [
-          { name: "sender", type: "address" },
-          { name: "nonce", type: "uint256" },
-          { name: "initCode", type: "bytes" },
-          { name: "callData", type: "bytes" },
-          { name: "accountGasLimits", type: "bytes32" },
-          { name: "preVerificationGas", type: "uint256" },
-          { name: "gasFees", type: "bytes32" },
-          { name: "paymasterAndData", type: "bytes" },
-          { name: "signature", type: "bytes" },
-        ],
-      },
-    ],
-    outputs: [{ type: "bytes32" }],
   },
 ];
 
@@ -297,11 +327,9 @@ async function main() {
     args: [sender, 0n],
   });
 
-  const stubSig = pad("0x", { size: 65 });
-
   /** @type {Record<string, string>} */
   let rpcUserOp = {
-    sender,
+    sender: getAddress(sender),
     nonce: numberToHex(nonce),
     callData,
     callGasLimit: numberToHex(2_000_000n),
@@ -309,17 +337,23 @@ async function main() {
     preVerificationGas: numberToHex(250_000n),
     maxFeePerGas: numberToHex(100n * 10n ** 9n),
     maxPriorityFeePerGas: numberToHex(1n * 10n ** 9n),
-    paymaster,
+    paymaster: getAddress(paymaster),
     paymasterData: "0x",
     paymasterVerificationGasLimit: numberToHex(400_000n),
     paymasterPostOpGasLimit: numberToHex(150_000n),
-    signature: stubSig,
+    signature: "0x",
   };
 
   if (initCode !== "0x") {
-    rpcUserOp.factory = SIMPLE_ACCOUNT_FACTORY;
+    rpcUserOp.factory = getAddress(SIMPLE_ACCOUNT_FACTORY);
     rpcUserOp.factoryData = factoryData;
   }
+
+  // Stub signature `0x` makes `validateUserOp` / ECDSA revert (AA23). Sign at stub gas, then re-sign if the
+  // digest changes after `eth_estimateUserOperationGas`.
+  let hashForEstimate = userOpHashFromRpc(rpcUserOp);
+  if (!owner.sign) throw new Error("Account missing sign(); upgrade viem or use a LocalAccount");
+  rpcUserOp.signature = await owner.sign({ hash: hashForEstimate });
 
   let estimated;
   try {
@@ -328,7 +362,10 @@ async function main() {
       ENTRY_POINT,
     ]);
   } catch (e) {
-    console.error("eth_estimateUserOperationGas failed (try higher stub limits or --unsafe on Rundler):", e);
+    console.error(
+      "eth_estimateUserOperationGas failed (if the bundler is up, try higher stub limits or --unsafe on Rundler):",
+      e
+    );
     throw e;
   }
 
@@ -336,56 +373,39 @@ async function main() {
 
   rpcUserOp = {
     ...rpcUserOp,
-    ...(estimated.preVerificationGas && {
+    ...(estimated.preVerificationGas != null && {
       preVerificationGas: estimated.preVerificationGas,
     }),
-    ...(estimated.verificationGasLimit && {
+    ...(estimated.verificationGasLimit != null && {
       verificationGasLimit: estimated.verificationGasLimit,
     }),
-    ...(estimated.callGasLimit && { callGasLimit: estimated.callGasLimit }),
-    ...(estimated.maxFeePerGas && { maxFeePerGas: estimated.maxFeePerGas }),
-    ...(estimated.maxPriorityFeePerGas && {
+    ...(estimated.callGasLimit != null && { callGasLimit: estimated.callGasLimit }),
+    ...(estimated.maxFeePerGas != null && { maxFeePerGas: estimated.maxFeePerGas }),
+    ...(estimated.maxPriorityFeePerGas != null && {
       maxPriorityFeePerGas: estimated.maxPriorityFeePerGas,
     }),
-    ...(estimated.paymasterVerificationGasLimit && {
+    ...(estimated.paymasterVerificationGasLimit != null && {
       paymasterVerificationGasLimit: estimated.paymasterVerificationGasLimit,
+    }),
+    ...(estimated.paymasterPostOpGasLimit != null && {
+      paymasterPostOpGasLimit: estimated.paymasterPostOpGasLimit,
     }),
   };
 
-  const vGas = BigInt(rpcUserOp.verificationGasLimit);
-  const cGas = BigInt(rpcUserOp.callGasLimit);
-  const pvg = BigInt(rpcUserOp.preVerificationGas);
-  const maxPrio = BigInt(rpcUserOp.maxPriorityFeePerGas);
-  const maxFee = BigInt(rpcUserOp.maxFeePerGas);
-  const pmValGas = BigInt(rpcUserOp.paymasterVerificationGasLimit);
-  const pmPostGas = BigInt(rpcUserOp.paymasterPostOpGasLimit);
+  const userOpHash = userOpHashFromRpc(rpcUserOp);
 
-  const accountGasLimits = packUint128128(vGas, cGas);
-  const gasFees = packUint128128(maxPrio, maxFee);
-  const paymasterAndData = paymasterStatic(paymaster, pmValGas, pmPostGas);
+  if (userOpHash !== hashForEstimate) {
+    if (!owner.sign) throw new Error("Account missing sign(); upgrade viem or use a LocalAccount");
+    rpcUserOp.signature = await owner.sign({ hash: userOpHash });
+  }
 
-  const packedUserOp = {
-    sender,
-    nonce,
-    initCode,
-    callData,
-    accountGasLimits,
-    preVerificationGas: pvg,
-    gasFees,
-    paymasterAndData,
-    signature: "0x",
-  };
-
-  const userOpHash = await publicClient.readContract({
-    address: ENTRY_POINT,
-    abi: entryPointAbi,
-    functionName: "getUserOpHash",
-    args: [packedUserOp],
-  });
-
-  if (!owner.sign) throw new Error("Account missing sign(); upgrade viem or use a LocalAccount");
-  const rawSig = await owner.sign({ hash: userOpHash });
-  rpcUserOp.signature = rawSig;
+  const recovered = await recoverAddress({ hash: userOpHash, signature: rpcUserOp.signature });
+  if (getAddress(recovered) !== getAddress(owner.address)) {
+    throw new Error(
+      `Signature does not match owner after user op hash: recovered ${recovered}, owner ${owner.address}. ` +
+        `Bundler would reject this as invalid account signature (-32507).`,
+    );
+  }
 
   const hash = await bundlerRpc("eth_sendUserOperation", [rpcUserOp, ENTRY_POINT]);
   console.log("eth_sendUserOperation userOpHash", hash);

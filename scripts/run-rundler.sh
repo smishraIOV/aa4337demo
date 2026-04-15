@@ -11,9 +11,44 @@ export MIN_UNSTAKE_DELAY="${MIN_UNSTAKE_DELAY:-0}"
 # First Anvil account — funds `handleOps` bundle transactions from Rundler.
 export SIGNER_PRIVATE_KEYS="${SIGNER_PRIVATE_KEYS:-0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80}"
 
-if ! command -v rundler >/dev/null 2>&1; then
-  echo "rundler not found. Install from https://github.com/alchemyplatform/rundler (release binary or cargo)." >&2
-  exit 1
+VENDOR_RUNDLER_RELEASE="$ROOT/vendor/rundler/target/release/rundler"
+VENDOR_RUNDLER_DEBUG="$ROOT/vendor/rundler/target/debug/rundler"
+if [[ -z "${RUNDLER:-}" ]]; then
+  if [[ -x "$VENDOR_RUNDLER_RELEASE" ]]; then
+    RUNDLER="$VENDOR_RUNDLER_RELEASE"
+  elif [[ -x "$VENDOR_RUNDLER_DEBUG" ]]; then
+    RUNDLER="$VENDOR_RUNDLER_DEBUG"
+  fi
+fi
+RUNDLER="${RUNDLER:-rundler}"
+
+if [[ "${RUNDLER}" == */* ]]; then
+  if [[ ! -x "${RUNDLER}" ]]; then
+    echo "RUNDLER=${RUNDLER} is not an executable file." >&2
+    exit 1
+  fi
+  RUNDLER_CMD="${RUNDLER}"
+else
+  RUNDLER_CMD="$(command -v "${RUNDLER}" 2>/dev/null || true)"
+  if [[ -z "${RUNDLER_CMD}" ]]; then
+    cat >&2 <<EOF
+rundler not found (RUNDLER=${RUNDLER}).
+
+Build the submodule copy (no global PATH change):
+
+  git submodule update --init vendor/rundler
+  ./scripts/bootstrap-vendor-rundler.sh
+
+Then re-run this script (it will use vendor/rundler/target/release/rundler when RUNDLER is unset and that file exists).
+
+Or set RUNDLER to any built binary for this shell only (from repo root), e.g.
+  RUNDLER=vendor/rundler/target/release/rundler ./scripts/run-rundler.sh
+
+Upstream: https://github.com/alchemyplatform/rundler/blob/main/docs/developing.md
+Hands-on: handsOnBundler.md → "Installing Rundler (submodule)"
+EOF
+    exit 1
+  fi
 fi
 
-exec rundler node "$@"
+exec "${RUNDLER_CMD}" node "$@"

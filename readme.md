@@ -3,7 +3,10 @@
 **This repo’s local Foundry stack targets EntryPoint v0.8** at `0x4337084d9e255ff0702461cf8895ce9e3b5ff108` (see [account-abstraction v0.8.0](https://github.com/eth-infinitism/account-abstraction/releases/tag/v0.8.0) and [Etherscan](https://etherscan.io/address/0x4337084d9e255ff0702461cf8895ce9e3b5ff108)).
 
 
+There are two demos for the same (approve/swap batch call + gas sponsorship by a paymaster) flow. The first flow just uses solidity (forge test) while the second uses a bundler (using Rundler).
+
 ## Local dev: Forge test
+See [solidityTestWalkthru.md](solidityTestWalkthru.md).
 
 Integration test — test/AAV08Flow.t.sol: deploys EntryPoint, SimpleAccountFactory, `TokenCompensatingPaymaster` (ETH prefund + ERC-20 pull in `postOp`), creates a SimpleAccount via `entryPoint.senderCreator()` prank, builds a v0.8 `PackedUserOperation` with `paymasterAndData`, signs `getUserOpHash`, calls `handleOps`, and checks beneficiary ETH, swap allowance, and token flows between account and paymaster.
 
@@ -13,7 +16,9 @@ forge test -vv
 
 ## Local dev: Anvil + Rundler
 
-To run the same approve/swap flow as `AAV08Flow.t.sol` through a real bundler (Rundler) on Anvil, follow [handsOnBundler.md](handsOnBundler.md).
+To run the same approve/swap flow as `AAV08Flow.t.sol` through a real bundler (Rundler) on Anvil, follow [handsOnBundler.md](handsOnBundler.md). Rundler is a **git submodule** at `vendor/rundler`; build it with `./scripts/bootstrap-vendor-rundler.sh` (no global `PATH` changes required to run `./scripts/run-rundler.sh`).
+
+Anvil is run with the **Cancun** hardfork because EntryPoint **v0.8** relies on **EIP-1153** transient storage (`TSTORE` / `TLOAD`), which Cancun adds; older forks do not provide those opcodes. [`scripts/run-anvil.sh`](scripts/run-anvil.sh) passes `--hardfork cancun`, matching [`foundry.toml`](foundry.toml) `evm_version = "cancun"`.
 
 
 ## The high-level chain for transaction flow
