@@ -5,13 +5,13 @@ import {Test} from "forge-std/Test.sol";
 import {EntryPoint} from "account-abstraction/core/EntryPoint.sol";
 import {SimpleAccountFactory} from "account-abstraction/accounts/SimpleAccountFactory.sol";
 import {SimpleAccount} from "account-abstraction/accounts/SimpleAccount.sol";
-import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
 import {TokenCompensatingPaymaster} from "../src/mocks/TokenCompensatingPaymaster.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {MockERC20} from "../src/mocks/MockERC20.sol";
 import {MockSwap} from "../src/mocks/MockSwap.sol";
+import {AAFlowHelpers} from "./AAFlowHelpers.sol";
 
 /// @dev End-to-end ERC-4337 v0.8: EntryPoint + SimpleAccount + paymaster (ETH deposit + ERC-20 compensation in postOp) + executeBatch.
 contract AAV08FlowTest is Test {
@@ -47,36 +47,10 @@ contract AAV08FlowTest is Test {
         return entryPoint.getUserOpHash(userOp);
     }
 
-    function _packUint128128(uint256 high128, uint256 low128) internal pure returns (bytes32) {
-        return bytes32((high128 << 128) | low128);
-    }
-
-    function _paymasterStatic(address pm, uint128 validationGas, uint128 postOpGas)
-        internal
-        pure
-        returns (bytes memory)
-    {
-        return abi.encodePacked(pm, bytes16(validationGas), bytes16(postOpGas));
-    }
-
     function test_handleOps_executeBatch_approveAndSwap_withPaymaster() public {
-        BaseAccount.Call[] memory calls = new BaseAccount.Call[](3);
-        calls[0] = BaseAccount.Call({
-            target: address(token),
-            value: 0,
-            data: abi.encodeWithSelector(IERC20.approve.selector, address(paymaster), type(uint256).max)
-        });
-        calls[1] = BaseAccount.Call({
-            target: address(token),
-            value: 0,
-            data: abi.encodeWithSelector(IERC20.approve.selector, address(swap), uint256(1 ether))
-        });
-        calls[2] = BaseAccount.Call({
-            target: address(swap),
-            value: 0,
-            data: abi.encodeWithSelector(MockSwap.swapExactIn.selector, uint256(1 ether))
-        });
-        bytes memory callData = abi.encodeCall(BaseAccount.executeBatch, (calls));
+        bytes memory callData = AAFlowHelpers.buildApproveSwapBatch(
+            address(token), address(paymaster), address(swap), 1 ether
+        );
 
         uint256 pmTokBefore = token.balanceOf(address(paymaster));
         uint256 acctTokBefore = token.balanceOf(address(account));
@@ -87,10 +61,10 @@ contract AAV08FlowTest is Test {
             nonce: nonce,
             initCode: "",
             callData: callData,
-            accountGasLimits: _packUint128128(800_000, 2_000_000),
+            accountGasLimits: AAFlowHelpers.packUint128128(800_000, 2_000_000),
             preVerificationGas: 250_000,
-            gasFees: _packUint128128(1 gwei, 100 gwei),
-            paymasterAndData: _paymasterStatic(address(paymaster), 400_000, 150_000),
+            gasFees: AAFlowHelpers.packUint128128(1 gwei, 100 gwei),
+            paymasterAndData: AAFlowHelpers.paymasterStatic(address(paymaster), 400_000, 150_000),
             signature: ""
         });
 
