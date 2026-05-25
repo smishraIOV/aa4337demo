@@ -1,0 +1,9 @@
+# Chain spec for Rundler against op-rsk (Rootstock OP L2 testnet, chain id 200133).
+# EntryPoint v0.8 address stays the default from `base = "ethereum"` (0x4337084d9e255ff0702461cf8895ce9e3b5ff108).
+
+base = "ethereum"
+
+name = "AA4337 op-rsk"
+id = 200133
+
+bundle_max_send_interval_millis = 250

@@ -64,10 +64,16 @@ const erc20ApproveAbi = [
 
 export function loadDemoAddresses() {
   const fromEnv = process.env.DEMO_ADDRESSES_JSON;
-  const p = fromEnv ?? join(REPO_ROOT, "cache", "anvil-demo-addresses.json");
-  if (!existsSync(p)) {
+  const candidates = fromEnv
+    ? [fromEnv]
+    : [
+        join(REPO_ROOT, "cache", "demo-addresses.json"),
+        join(REPO_ROOT, "cache", "anvil-demo-addresses.json"),
+      ];
+  const p = candidates.find((path) => existsSync(path));
+  if (!p) {
     throw new Error(
-      `Missing ${p}. Run: forge script script/DeployAnvilDemo.s.sol:DeployAnvilDemo --rpc-url ${NODE_HTTP} --broadcast`,
+      `Missing demo addresses json (tried: ${candidates.join(", ")}). Run: ./scripts/deploy-demo.sh`,
     );
   }
   return JSON.parse(readFileSync(p, "utf8"));

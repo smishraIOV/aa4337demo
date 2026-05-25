@@ -7,7 +7,7 @@
  */
 import { getAddress, numberToHex, parseEther } from "viem";
 import { ensure7702Delegation } from "./lib/7702.mjs";
-import { owner, deployer, publicClient } from "./lib/config.mjs";
+import { owner, deployer, publicClient, MAX_FEE_PER_GAS, MAX_PRIORITY_FEE_PER_GAS } from "./lib/config.mjs";
 import {
   buildApproveSwapBatchCallData,
   erc20Abi,
@@ -54,8 +54,8 @@ async function main() {
     callGasLimit: numberToHex(2_000_000n),
     verificationGasLimit: numberToHex(800_000n),
     preVerificationGas: numberToHex(250_000n),
-    maxFeePerGas: numberToHex(100n * 10n ** 9n),
-    maxPriorityFeePerGas: numberToHex(1n * 10n ** 9n),
+    maxFeePerGas: numberToHex(MAX_FEE_PER_GAS),
+    maxPriorityFeePerGas: numberToHex(MAX_PRIORITY_FEE_PER_GAS),
     paymaster: getAddress(paymaster),
     paymasterData: "0x",
     paymasterVerificationGasLimit: numberToHex(400_000n),

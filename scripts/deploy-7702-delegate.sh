@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Deploy Simple7702Account delegate on Anvil; updates cache/anvil-demo-addresses.json.
-# Skips when SIMPLE7702_DELEGATE or the json field already has bytecode on RPC_URL.
+# Deploy Simple7702Account delegate; updates cache/demo-addresses.json (or DEMO_ADDRESSES_JSON).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -9,8 +8,8 @@ source "$ROOT/scripts/load-env.sh"
 load_repo_env "$ROOT"
 
 RPC_URL="${RPC_URL:-${NODE_HTTP:-http://127.0.0.1:8545}}"
-JSON_PATH="$ROOT/cache/anvil-demo-addresses.json"
-DEPLOYER_KEY="${DEPLOYER_PRIVATE_KEY:-0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80}"
+JSON_PATH="${DEMO_ADDRESSES_JSON:-$ROOT/cache/demo-addresses.json}"
+DEPLOYER_KEY="${DEPLOYER_PRIVATE_KEY:?Set DEPLOYER_PRIVATE_KEY in .env}"
 
 has_contract_code() {
   local addr="$1"
@@ -25,7 +24,7 @@ if ! command -v cast >/dev/null 2>&1; then
 fi
 
 if ! cast chain-id --rpc-url "$RPC_URL" >/dev/null 2>&1; then
-  echo "Cannot reach RPC at ${RPC_URL} (start Anvil first?)." >&2
+  echo "Cannot reach RPC at ${RPC_URL}." >&2
   exit 1
 fi
 

@@ -26,6 +26,22 @@ export const DEPLOYER_PRIVATE_KEY =
   process.env.DEPLOYER_PRIVATE_KEY ??
   "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 
+/** EntryPoint deposit at deploy (`PAYMASTER_DEPOSIT_WEI` in deploy-demo.sh). Max 0.2 ETH. */
+export const PAYMASTER_DEPOSIT_WEI = BigInt(
+  process.env.PAYMASTER_DEPOSIT_WEI ?? "200000000000000000",
+);
+
+/**
+ * UserOp max fees. Rundler requires paymaster EntryPoint deposit >=
+ * (preVerification + verification + call + paymasterVerification + paymasterPostOp) * maxFeePerGas.
+ * At ~3.6M gas, 56 gwei max fee ≈ 0.2 ETH prefund (matches default deposit cap).
+ */
+// ~3.6M demo gas limits × 55 gwei = 0.198 ETH prefund (< 0.2 ETH deposit cap)
+export const MAX_FEE_PER_GAS = BigInt(process.env.MAX_FEE_PER_GAS ?? "55000000000");
+export const MAX_PRIORITY_FEE_PER_GAS = BigInt(
+  process.env.MAX_PRIORITY_FEE_PER_GAS ?? "1000000000",
+);
+
 export const chain = defineChain({
   id: CHAIN_ID,
   name: process.env.CHAIN_NAME ?? "local",

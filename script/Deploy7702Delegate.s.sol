@@ -5,7 +5,7 @@ import {Script, console2} from "forge-std/Script.sol";
 import {stdJson} from "forge-std/StdJson.sol";
 import {Simple7702Account} from "account-abstraction/accounts/Simple7702Account.sol";
 
-/// @dev Deploy Simple7702Account delegate only; merge into existing `cache/anvil-demo-addresses.json` when present.
+/// @dev Deploy Simple7702Account delegate only; merge into existing demo addresses json when present.
 contract Deploy7702Delegate is Script {
     using stdJson for string;
 
@@ -14,8 +14,9 @@ contract Deploy7702Delegate is Script {
         Simple7702Account delegate = new Simple7702Account();
         vm.stopBroadcast();
 
-        string memory path = string.concat(vm.projectRoot(), "/cache/anvil-demo-addresses.json");
-        string memory obj = "anvil_demo_addresses";
+        string memory defaultPath = string.concat(vm.projectRoot(), "/cache/demo-addresses.json");
+        string memory path = vm.envOr("DEMO_ADDRESSES_JSON", defaultPath);
+        string memory obj = "demo_addresses";
         string memory jsonOut;
 
         if (vm.exists(path)) {
